@@ -1,0 +1,39 @@
+RCA AGENT - PROPOSED FIX
+=========================
+
+Incident: 31acd890-7a29-429b-b70c-e9241fc74e47
+Service: payment-service
+Confidence: 88.0%
+
+ROOT CAUSE
+----------
+process_payment creates an AsyncSession but does not guarantee its closure when call_payment_gateway raises an exception, leaking connections until the SQLAlchemy QueuePool (size 5, overflow 10) is exhausted, causing timeouts.
+
+SUGGESTED FIX
+-------------
+Wrap the session in an async context manager and add exception handling to rollback and ensure the session is closed even if the payment gateway call fails.
+
+UNVERIFIED PROPOSED PATCH
+-------------------------
+--- a/app/services/payments.py
++++ b/app/services/payments.py
+@@
+-async def process_payment(payment):
+-    session = AsyncSessionLocal()
+-    await session.execute(select(Account))
+-    result = await call_payment_gateway(payment)
+-    await session.commit()
+-    await session.close()
+-    return result
++async def process_payment(payment):
++    async with AsyncSessionLocal() as session:
++        try:
++            await session.execute(select(Account))
++            result = await call_payment_gateway(payment)
++            await session.commit()
++        except Exception:
++            await session.rollback()
++            raise
++        return result
+
+Human review and testing are required.
